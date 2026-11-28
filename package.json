@@ -1,1 +1,1 @@
-{"description":"One image summing up the world's news of Friday 27 November 2026","license":"MIT","name":"news-image-20261127","private":true,"type":"module","version":"2.0.0"}
+{"description":"World News, 27 November 2026 — EU Budget Summit Collapses. One page of world news drawn in code.","license":"MIT","name":"news-image-20261127","scripts":{"render":"python3 render.py","start":"node main.ts"},"type":"module","version":"2.0.0"}
