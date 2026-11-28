@@ -1,503 +1,554 @@
-# render.py — news-image-20261127 "THE WORLD IN ONE DAY"
-# Koran 1 halaman, 37 cerita, 10 region. Dibangun dari spek pola juara FINAL
-# (50 entri top 10 x 5 hari, 17 gambar juara) + riset 27 Nov 2026.
-# Python + PIL + Liberation Serif. Deterministik: tanpa random, tanpa jam/tanggal
-# di dalam gambar. Output: entry.png 1024x1024.
-import math
-import os
+#!/usr/bin/env python3
+"""Render the 27 November 2026 world-news front page (1024x1024, full colour).
+
+Template: THE WORLD IN ONE DAY newspaper, cream paper, serif headlines,
+region colour system, 3 heroes + 8 pictured mid stories + numbered ALSO ON
+list, world map with numbered pins, DATE CHECK box. Data is 27 Nov 2026
+events only (event date, not publish time); the EU summit talks ran Thu
+26 Nov and only the collapse was announced early Fri 27 Nov.
+"""
 import hashlib
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1024, 1024
-PAPER = "#FBF8F0"      # kertas krem
-INK = "#12151B"        # tinta hitam
-NAVY = "#3C4A73"
-NAVY_D = "#243049"
-MAROON = "#8D3A45"
-GOLD = "#97703B"
-GOLD_B = "#F0BB5F"
-TAN = "#F2EDE3"
-GREY = "#6B7280"
-RED = "#C0392B"
+PAPER = (250, 248, 240)
+INK = (18, 21, 27)
+RED = (141, 58, 69)
+NAVY = (31, 46, 84)
+GOLD = (240, 187, 95)
+TAN = (242, 237, 227)
+GREY = (90, 90, 90)
+LIGHT_LINE = (200, 192, 172)
 
-FDIR = "/usr/share/fonts/truetype/liberation/"
+F_SERIF = "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"
+F_SERIF_B = "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf"
+F_SERIF_I = "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf"
+F_SERIF_BI = "/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf"
+F_SANS = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+F_SANS_B = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
 
-def F(name, size):
-    return ImageFont.truetype(FDIR + name, size)
+_cache = {}
 
-f_mast = F("LiberationSerif-Bold.ttf", 13)
-f_date = F("LiberationSerif-Bold.ttf", 76)
-f_deck = F("LiberationSerif-Italic.ttf", 15)
-f_pill = F("LiberationSerif-Bold.ttf", 11)
-f_stat_n = F("LiberationSerif-Bold.ttf", 38)
-f_stat_l = F("LiberationSerif-Regular.ttf", 10)
-f_tl = F("LiberationSerif-Bold.ttf", 11)
-f_tl_i = F("LiberationSerif-Regular.ttf", 11)
-f_kick = F("LiberationSerif-Bold.ttf", 11)
-f_htitle = F("LiberationSerif-Bold.ttf", 25)
-f_hbody = F("LiberationSerif-Regular.ttf", 12)
-f_hwhy = F("LiberationSerif-BoldItalic.ttf", 11)
-f_hsrc = F("LiberationSerif-Regular.ttf", 10)
-f_mkick = F("LiberationSerif-Bold.ttf", 10)
-f_mtitle = F("LiberationSerif-Bold.ttf", 13)
-f_mbody = F("LiberationSerif-Regular.ttf", 10)
-f_msrc = F("LiberationSerif-Regular.ttf", 9)
-f_sect = F("LiberationSerif-Bold.ttf", 13)
-f_list = F("LiberationSerif-Regular.ttf", 10)
-f_list_b = F("LiberationSerif-Bold.ttf", 10)
-f_small = F("LiberationSerif-Regular.ttf", 10)
-f_small_b = F("LiberationSerif-Bold.ttf", 10)
-f_foot = F("LiberationSerif-Bold.ttf", 9)
-f_mapleg = F("LiberationSerif-Regular.ttf", 9)
 
-# ---- region: (label, kode 3 huruf, warna tetap, jumlah cerita) ----
+def font(path, size):
+    key = (path, size)
+    if key not in _cache:
+        _cache[key] = ImageFont.truetype(path, size)
+    return _cache[key]
+
+
+# ---------------- region system ----------------
 REGIONS = [
-    ("EUROPE", "EUR", "#7A5FB0", 7),
-    ("EAST ASIA", "EAS", "#2C7A6B", 3),
-    ("SE ASIA", "SEA", "#4A9B4F", 2),
-    ("SOUTH ASIA", "SAS", "#B7791F", 2),
-    ("MIDDLE EAST", "MDE", "#C05621", 2),
-    ("N. AMERICA", "AME", "#2B6CB0", 3),
-    ("LATIN AMERICA", "LAT", "#B83280", 1),
-    ("AFRICA", "AFR", "#9B2C2C", 13),
-    ("OCEANIA", "OCE", "#2C5282", 2),
-    ("WORLD", "WLD", "#4A5568", 2),
+    ("EUR", "EUROPE", (106, 63, 160)),
+    ("EAS", "EAST ASIA", (14, 124, 107)),
+    ("SEA", "SE ASIA", (46, 125, 50)),
+    ("SAS", "SOUTH ASIA", (198, 93, 33)),
+    ("MDE", "MIDDLE EAST", (141, 58, 69)),
+    ("AME", "N. AMERICA", (176, 48, 96)),
+    ("LAM", "LATIN AMERICA", (139, 90, 43)),
+    ("AFR", "AFRICA", (31, 78, 121)),
+    ("OCE", "OCEANIA", (43, 95, 168)),
+    ("WLD", "WORLD", (61, 61, 61)),
 ]
-
-def rcol(code):
-    for _, c, col, _ in REGIONS:
-        if c == code:
-            return col
-    return INK
+R_COL = {code: col for code, _, col in REGIONS}
+R_NAME = {code: name for code, name, _ in REGIONS}
 
 STATUS_COL = {
-    "CONFIRMED": "#2B6CB0",
-    "REPORTED": "#DD6B20",
-    "ONGOING": "#718096",
-    "CLAIM": "#C53030",
-    "OFFICIAL": "#2F855A",
+    "OFFICIAL": (34, 120, 60),
+    "CONFIRMED": (31, 95, 168),
+    "REPORTED": (198, 110, 20),
+    "CLAIM": (176, 40, 40),
+    "ONGOING": (90, 90, 90),
 }
 
-img = Image.new("RGB", (W, H), PAPER)
-d = ImageDraw.Draw(img)
+# ---------------- stories: 40 total, 10 regions ----------------
+# heroes: (num, region, kicker, status, headline, summary, why, source)
+HEROES = [
+    (1, "EUR", "BRUSSELS · SUMMIT", "CONFIRMED",
+     "EU budget summit collapses as four walk out",
+     "Announced early Friday: no deal on the seven-year budget; the \u20ac45bn "
+     "Ukraine loan is stuck \u2014 24 back it, 3 refuse.",
+     "Without a budget, Ukraine funding, defence and farm subsidies all hang.",
+     "Europesays / Radio Liberty"),
+    (2, "AME", "NEW YORK · SHOPPING", "CONFIRMED",
+     "Black Friday: $13bn online as US markets rally",
+     "Online sales hit $9.7bn by 18:30 ET, heading for $13bn; S&P +1.6%, "
+     "Nasdaq +2.3%, Dow +1.2%.",
+     "The best Black Friday in over a decade \u2014 a barometer of US consumer strength.",
+     "Reuters / Adobe, Barron\u2019s"),
+    (3, "AME", "PITTSBURGH · SPORT", "CONFIRMED",
+     "Steelers crush Broncos 27\u20135 on Black Friday",
+     "Mason Rudolph starts at QB; Watt\u2019s fumble TD and Ramsey\u2019s pick-six "
+     "power Pittsburgh in the rain.",
+     "Pittsburgh\u2019s first game since Rodgers was released \u2014 a statement win.",
+     "Reuters, AP, NBC Sports"),
+]
 
-def tw(text, font):
-    return d.textlength(text, font=font)
+# mids: (num, region, kicker, status, headline, summary, source, visual)
+# visual = ("num", big_text, sub) | ("scene", kind)
+MIDS = [
+    (4, "OCE", "WELLINGTON · ELECTION", "CONFIRMED",
+     "Luxon coalition one seat short of a majority",
+     "Final count: 65 of 130 seats; the Opportunity Party is kingmaker.",
+     "Reuters, Daily Maverick", ("num", "65/130", "SEATS \u00b7 ONE SHORT")),
+    (5, "MDE", "LUSAIL · SPORT", "CONFIRMED",
+     "Antonelli fastest in both Qatar practices",
+     "FP1 1:23.217, FP2 1:23.077; Mercedes 1\u20132 in both sessions.",
+     "Crash.net, Pirelli", ("num", "1:23.077", "FP2 \u00b7 FASTEST LAP")),
+    (6, "EAS", "SEOUL · MARKETS", "CONFIRMED",
+     "Asia rallies as KOSPI leads +2.2%",
+     "KOSPI 4,812.65; Nikkei +0.7% to 57,919; ASX +0.4%.",
+     "AP, Al Jazeera", ("scene", "chart")),
+    (7, "EUR", "BERLIN · POLITICS", "CONFIRMED",
+     "M\u00e9lenchon calls for a total France\u2013Germany reset",
+     "In Berlin he urges an overhaul of ties and talks with China.",
+     "Le Monde, AFP", ("scene", "podium")),
+    (8, "WLD", "LONDON · ENERGY", "CONFIRMED",
+     "Brent $96.19, near a one-month high",
+     "Up almost $2 on Thursday; ANZ sees $100 within reach.",
+     "Reuters", ("num", "$96.19", "BRENT / BARREL")),
+    (9, "WLD", "NEW YORK · MARKETS", "CONFIRMED",
+     "Dollar heads for a third monthly gain",
+     "Index 103.8, +1.8% in a month on safe-haven demand.",
+     "HK Business Wire", ("num", "103.8", "DOLLAR INDEX")),
+    (10, "SAS", "CHRISTCHURCH · SPORT", "CONFIRMED",
+     "NZ 246/5 on day one of 2nd Test",
+     "Latham 59, Blundell 53*; Akash Deep 2\u201352 for India.",
+     "ESPNcricinfo", ("num", "246/5", "DAY 1 \u00b7 85 OVERS")),
+    (11, "LAM", "CALLAO · WEATHER", "ONGOING",
+     "Peru\u2019s abnormal waves close ~96 ports",
+     "Waves 2\u20133\u00d7 normal; sea anomaly +6.22\u00b0C, a record.",
+     "DHN Peru", ("num", "96", "PORTS SHUT")),
+]
 
-def wrap(text, font, max_w):
+# also-on: (num, region, city, text, source)
+ALSO = [
+    (12, "EUR", "Nuremberg", "Christkindlesmarkt opens 17:30", "City of Nuremberg"),
+    (13, "EUR", "Yerevan", "Armenia replaces Russian border guards", "PiQ Markets"),
+    (14, "EUR", "Warsaw", "Poland signs Palantir AI software deal", "PiQ Markets"),
+    (15, "EUR", "London", "Schroders warns pension rules burden", "PiQ Markets"),
+    (16, "EUR", "Madrid", "Spain heads to snap election on Sunday", "BBC"),
+    (17, "EUR", "Kyiv", "Russia launches 155 drones overnight", "Kyiv Post"),
+    (18, "AME", "Washington", "Trump, Rutte urge Russia not to widen war", "News digest"),
+    (19, "EUR", "Kyiv", "Prisoner swap expected before holidays", "News digest"),
+    (20, "OCE", "Brisbane", "Queensland ambulance chief resigns", "7NEWS"),
+    (21, "EAS", "Tokyo", "Core inflation hits a 16-month high", "Reuters"),
+    (22, "EAS", "Seoul", "Bank of Korea hikes rates, lifts outlook", "HK Business Wire"),
+    (23, "SEA", "Singapore", "Singapore urges ASEAN deeper integration", "ASEAN Coverage"),
+    (24, "SEA", "Jakarta", "SE Asian bourses join regional rally", "Al Jazeera"),
+    (25, "SAS", "Doha", "Rising Stars semi: Shaheens vs Bangladesh A", "Raj Global Studies"),
+    (26, "SAS", "New Delhi", "India says US trade deal nearly done", "News digest"),
+    (27, "MDE", "Tehran", "Iran accuses Zelenskyy of \u2018false flag\u2019", "Fox News"),
+    (28, "MDE", "Ankara", "Erdogan approves Mecca defence pact", "News digest"),
+    (29, "LAM", "Buenos Aires", "Argentina limits central-bank printing", "News digest"),
+    (30, "AFR", "Accra", "Twifo Praso clash kills 1, 100 police sent", "MyJoyOnline"),
+    (31, "AFR", "Abuja", "Nigeria clears pension arrears since 2013", "Punch"),
+    (32, "AFR", "Lagos", "Road crash kills 6, injures 12", "Vanguard"),
+    (33, "AFR", "Nairobi", "Two KWS officers convicted of abduction", "The Standard"),
+    (34, "AFR", "Maputo", "Mozambique\u2013China debt deal saves $196.4m", "Club of Mozambique"),
+    (35, "AFR", "Asaba", "PANDEF seeks probe into Delta killing", "Punch"),
+    (36, "AFR", "Luanda", "Marconi residents protest water, power", "Hold On Angola"),
+    (37, "AFR", "Porto-Novo", "Benin CES seeks 2027 budget", "La Nouvelle Tribune"),
+    (38, "AFR", "Bujumbura", "Burundi moves prison chiefs after scandal", "SOS M\u00e9dias Burundi"),
+    (39, "AFR", "Praia", "Prosecutor protection tests guarantees", "Not\u00edcias do Norte"),
+    (40, "AFR", "Lusaka", "Two Livingstone police held for graft", "Zambia Monitor"),
+]
+
+REGION_COUNTS = [("EUROPE", 9, "EUR"), ("EAST ASIA", 3, "EAS"),
+                 ("SE ASIA", 2, "SEA"), ("SOUTH ASIA", 3, "SAS"),
+                 ("MIDDLE EAST", 3, "MDE"), ("N. AMERICA", 3, "AME"),
+                 ("LATIN AMERICA", 2, "LAM"), ("AFRICA", 11, "AFR"),
+                 ("OCEANIA", 2, "OCE"), ("WORLD", 2, "WLD")]
+
+STATS = [
+    ("\u20ac45bn", "EU LOAN STUCK"),
+    ("$13bn", "BLACK FRIDAY ONLINE"),
+    ("27\u20135", "STEELERS\u2013BRONCOS"),
+    ("65/130", "LUXON SEATS"),
+    ("$96.19", "BRENT / BARREL"),
+    ("96", "PERU PORTS SHUT"),
+]
+
+TIMELINE = ("01:40 Brent $96.19 \u00b7 03:07 NZ count 65/130 \u00b7 13:30 F1 FP1: "
+            "Antonelli P1 \u00b7 16:30 Nuremberg market opens \u00b7 18:00 US close: "
+            "S&P +1.6% \u00b7 20:00 NFL kickoff \u00b7 23:00 Steelers 27\u20135")
+
+DATE_CHECK = [
+    "This page carries only Friday 27 November 2026\u2019s own news. Left out on purpose:",
+    "\u2022 EU summit TALKS ran Thu 26 Nov (12 hrs) \u2014 only the collapse was announced early Fri 27 Nov.",
+    "\u2022 Kuwait drone strike, 2 Italian technicians killed \u2014 Thu 26 Nov.",
+    "\u2022 Cairo tanker fire \u2014 Tue 25 Nov. \u00b7 Russia\u2019s 113-drone Kyiv attack \u2014 night of 25\u201326 Nov",
+    "  (not the 155-drone attack of 27 Nov). \u00b7 Ebola in DR Congo passes 12,000 \u2014 26 Nov.",
+    "\u2022 COP31 Antalya collapses \u2014 26 Nov. \u00b7 Thanksgiving storm blackout, 900,000+ out \u2014 26 Nov.",
+    "\u2022 \u2018KOSPI +4.34%\u2019 \u2014 that was the 28 Nov session, not 27 Nov.",
+]
+
+# map pins: (num, lon, lat, label)
+PINS = [
+    (1, 4.0, 45.0, "Brussels"), (2, -66.0, 44.0, "New York"),
+    (3, -90.0, 43.0, "Pittsburgh"), (4, 164.0, -36.0, "Wellington"),
+    (5, 51.5, 25.3, "Doha"), (6, 127.0, 37.5, "Seoul"),
+    (7, 20.0, 57.0, "Berlin"), (8, -12.0, 57.0, "London"),
+    (9, -76.0, 32.0, "Washington"), (10, 182.0, -48.0, "Christchurch"),
+    (11, -77.1, -12.1, "Callao"),
+]
+
+
+# ---------------- text helpers ----------------
+def wrap(text, fnt, max_w):
     words = text.split()
     lines, cur = [], ""
-    for w_ in words:
-        t = (cur + " " + w_).strip()
-        if tw(t, font) <= max_w:
-            cur = t
+    for w in words:
+        trial = (cur + " " + w).strip()
+        if fnt.getlength(trial) <= max_w:
+            cur = trial
         else:
             if cur:
                 lines.append(cur)
-            cur = w_
+            cur = w
     if cur:
         lines.append(cur)
     return lines
 
-def trunc(text, font, max_w):
-    if tw(text, font) <= max_w:
-        return text
-    while text and tw(text + "…", font) > max_w:
-        text = text[:-1]
-    return text + "…"
 
-def draw_lines(x, y, lines, font, fill, leading):
+def draw_wrapped(d, x, y, text, fnt, max_w, fill=INK, leading=None, max_lines=None):
+    lines = wrap(text, fnt, max_w)
+    if max_lines:
+        lines = lines[:max_lines]
+    lh = leading or int(fnt.size * 1.18)
     for ln in lines:
-        d.text((x, y), ln, font=font, fill=fill)
-        y += leading
+        d.text((x, y), ln, font=fnt, fill=fill)
+        y += lh
     return y
 
-def pill(x, y, text, bg, fg, font):
-    w_ = tw(text, font) + 12
-    h_ = font.size + 8
-    d.rounded_rectangle([x, y, x + w_, y + h_], radius=3, fill=bg)
-    d.text((x + 6, y + 4), text, font=font, fill=fg)
-    return w_
 
-# ================= 1. MASTHEAD =================
-d.rectangle([0, 0, W, 26], fill=NAVY)
-d.text((8, 5), "THE WORLD IN ONE DAY", font=f_mast, fill="white")
-rt = "37 STORIES  ·  10 REGIONS  ·  FRIDAY 27 NOVEMBER 2026"
-d.text((W - 8 - tw(rt, f_mast), 5), rt, font=f_mast, fill=GOLD_B)
+def pill(d, x, y, text, bg, fg=(255, 255, 255), fnt=None, pad_x=5, h=14):
+    fnt = fnt or font(F_SANS_B, 9)
+    w = int(fnt.getlength(text)) + pad_x * 2
+    d.rounded_rectangle([x, y, x + w, y + h], radius=3, fill=bg)
+    d.text((x + pad_x, y + 2), text, font=fnt, fill=fg)
+    return w
 
-# ================= 2. JUDUL TANGGAL RAKSASA =================
-d.text((8, 28), "Friday 27 November 2026", font=f_date, fill=INK)
-d.line([8, 112, W - 8, 112], fill=INK, width=2)
 
-# ================= 3. DECK =================
-d.text((8, 118), "EU budget talks collapse  ·  Luxon one seat short  ·  Black Friday opens — a day across the world.",
-       font=f_deck, fill=INK)
+# ---------------- illustrations ----------------
+def hero_eu(d, x, y, w, h):
+    """Brussels summit: navy hall, gold EU stars arc, table, tipped chair."""
+    d.rectangle([x, y, x + w, y + h], fill=NAVY)
+    d.rectangle([x, y + h - 26, x + w, y + h], fill=(24, 34, 62))
+    # gold stars: full EU circle of 12
+    cx, cy, r = x + w // 2, y + 44, 20
+    import math
+    for k in range(12):
+        a = -math.pi / 2 + k * math.pi / 6.0
+        sx, sy = cx + r * math.cos(a), cy + r * math.sin(a)
+        d.regular_polygon((sx, sy, 3.5), 5, rotation=90, fill=GOLD)
+    # long table + chairs
+    d.rectangle([x + 18, y + h - 24, x + w - 18, y + h - 16], fill=(214, 196, 160))
+    for cx2 in (x + 60, x + w // 2, x + w - 60):
+        d.rectangle([cx2 - 14, y + h - 14, cx2 + 14, y + h - 6], fill=(30, 30, 34))
+    # tipped chair (walk-out) at the right end of the table
+    d.polygon([(x + w - 100, y + h - 12), (x + w - 72, y + h - 26),
+               (x + w - 68, y + h - 20), (x + w - 96, y + h - 6)], fill=(200, 60, 60))
+    d.rectangle([x + 30, y + h - 34, x + 78, y + h - 24], fill=(255, 255, 255))
+    d.line([x + 36, y + h - 60, x + 72, y + h - 60], fill=RED, width=2)
+    d.line([x + 36, y + h - 57, x + 64, y + h - 57], fill=RED, width=2)
+    # red NO DEAL ribbon
+    d.rectangle([x, y, x + w, y + 18], fill=RED)
+    d.text((x + 8, y + 3), "NO DEAL \u2014 24 BACK IT, 3 REFUSE",
+           font=font(F_SANS_B, 10), fill=(255, 255, 255))
 
-# ================= 4. HITUNGAN REGION =================
-rx, ry = 8, 140
-for label, code, col, cnt in REGIONS:
-    t = "%s %d" % (label, cnt)
-    w_ = tw(t, f_pill) + 12
-    d.rounded_rectangle([rx, ry, rx + w_, ry + 20], radius=3, fill=col)
-    d.text((rx + 6, ry + 4), t, font=f_pill, fill="white")
-    rx += w_ + 5
 
-# ================= 5. BAR ANGKA BESAR (bar hitam, 6 angka putih) =================
-STATS = [
-    ("€45bn", "EU loan stuck"),
-    ("65/130", "NZ seats, 1 short"),
-    ("+2.2%", "KOSPI Friday"),
-    ("$96.19", "Brent per barrel"),
-    ("96", "Peru ports shut"),
-    ("$300", "Apple gift card max"),
-]
-sx, sy, sw, sh = 8, 166, 1008, 52
-d.rectangle([sx, sy, sx + sw, sy + sh], fill=INK)
-cw = sw // 6
-for i, (num, lab) in enumerate(STATS):
-    cx = sx + i * cw
-    if i:
-        d.line([cx, sy + 7, cx, sy + sh - 7], fill="#3A3F4A", width=1)
-    d.text((cx + (cw - tw(num, f_stat_n)) / 2, sy + 3), num, font=f_stat_n, fill="white")
-    d.text((cx + (cw - tw(lab, f_stat_l)) / 2, sy + 37), lab, font=f_stat_l, fill="#C9CDD6")
+def hero_shop(d, x, y, w, h):
+    """Black Friday storefront: striped awning, SALE oval, bags, crowd."""
+    d.rectangle([x, y, x + w, y + h], fill=(238, 226, 205))
+    # striped awning
+    for i in range(9):
+        col = (176, 48, 60) if i % 2 == 0 else (250, 248, 240)
+        d.rectangle([x + i * (w // 9), y, x + (i + 1) * (w // 9), y + 22], fill=col)
+    d.rectangle([x, y + 22, x + w, y + 26], fill=(120, 40, 48))
+    # shop front
+    d.rectangle([x + 14, y + 26, x + w - 14, y + h - 8], fill=(214, 196, 160))
+    d.rectangle([x + w // 2 - 26, y + 44, x + w // 2 + 26, y + h - 8], fill=(43, 95, 168))
+    d.rectangle([x + w // 2 - 26, y + 44, x + w // 2 + 26, y + 62], fill=(120, 190, 220))
+    # SALE oval
+    d.ellipse([x + 16, y + 34, x + 96, y + 66], fill=RED, outline=(255, 255, 255), width=2)
+    d.text((x + 30, y + 43), "SALE", font=font(F_SANS_B, 15), fill=(255, 255, 255))
+    # shopping bags + people silhouettes
+    for bx in (x + w - 78, x + w - 52):
+        d.polygon([(bx, y + h - 26), (bx + 18, y + h - 26), (bx + 15, y + h - 10),
+                   (bx + 3, y + h - 10)], fill=(176, 48, 96))
+        d.arc([bx + 4, y + h - 32, bx + 14, y + h - 20], 180, 360, fill=(60, 60, 60), width=2)
+    for px in (x + 130, x + 158, x + 186, x + 214):
+        d.ellipse([px, y + h - 34, px + 12, y + h - 22], fill=(30, 30, 34))
+        d.rectangle([px + 1, y + h - 22, px + 11, y + h - 8], fill=(30, 30, 34))
 
-# ================= 6. TIMELINE =================
-d.rectangle([8, 224, W - 8, 248], fill=NAVY_D)
-d.text((14, 229), "THE DAY IN UTC", font=f_tl, fill=GOLD_B)
-tl = ("01:40 Brent $96.19  ·  03:07 NZ final count  ·  08:00 Apple event opens  ·  "
-      "13:30 F1 Qatar FP1  ·  16:30 Nuremberg market opens  ·  18:00 US markets close  ·  "
-      "20:00 NFL kickoff")
-d.text((14 + tw("THE DAY IN UTC  ", f_tl), 229), tl, font=f_tl_i, fill="white")
 
-# ================= ADEGAN HERO (vektor datar 2-3 lapis + 1 aksen) =================
-def star(cx, cy, r, fill):
-    pts = []
-    for i in range(10):
-        ang = -math.pi / 2 + i * math.pi / 5
-        rr = r if i % 2 == 0 else r * 0.45
-        pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
-    d.polygon(pts, fill=fill)
+def hero_nfl(d, x, y, w, h):
+    """Football field: green turf, yard lines, goalposts, ball, score."""
+    d.rectangle([x, y, x + w, y + h], fill=(46, 125, 62))
+    for i in range(1, 6):
+        d.rectangle([x, y + i * (h // 6), x + w, y + i * (h // 6) + 2], fill=(255, 255, 255))
+    # goalposts
+    d.line([x + 40, y + 8, x + 40, y + 44], fill=(240, 187, 95), width=4)
+    d.line([x + 28, y + 8, x + 52, y + 8], fill=(240, 187, 95), width=4)
+    # football
+    d.ellipse([x + w - 78, y + h - 40, x + w - 38, y + h - 16], fill=(122, 72, 32))
+    d.line([x + w - 72, y + h - 28, x + w - 44, y + h - 28], fill=(255, 255, 255), width=2)
+    # scoreboard
+    d.rectangle([x + w - 118, y + 8, x + w - 8, y + 30], fill=(18, 21, 27))
+    d.text((x + w - 110, y + 11), "PIT 27 \u2013 DEN 5", font=font(F_SANS_B, 12),
+           fill=(255, 255, 255))
+    # yard numbers
+    d.text((x + 10, y + h - 28), "27\u20135", font=font(F_SERIF_B, 22), fill=(255, 255, 255))
 
-def scene_eu(x, y, w, h):
-    # Langit navy + lingkaran bintang UE, satu bintang jatuh + meja sidang
-    d.rectangle([x, y, x + w, y + h], fill=NAVY_D)
-    cx, cy, rr = x + w // 2, y + 52, 44
-    for i in range(12):
-        ang = -math.pi / 2 + i * math.pi / 6
-        sx_, sy_ = cx + rr * math.cos(ang), cy + rr * math.sin(ang)
-        if i == 4:
-            star(sx_ + 30, sy_ + 36, 7, GOLD_B)
-            for k in range(4):
-                dx = sx_ + 30 - (k + 1) * 8
-                dy = sy_ + 36 - (k + 1) * 8
-                d.ellipse([dx - 2, dy - 2, dx + 2, dy + 2], fill=GOLD_B)
-        else:
-            star(sx_, sy_, 7, GOLD_B)
-    # meja sidang terang + 4 kursi gelap + kertas putih
-    for i in range(4):
-        chx = x + 52 + i * 72
-        d.rounded_rectangle([chx, y + h - 68, chx + 26, y + h - 52], radius=4, fill="#12151B")
-    d.rectangle([x + 24, y + h - 52, x + w - 24, y + h - 26], fill="#D9C9A3")
-    for i in range(4):
-        chx = x + 52 + i * 72
-        d.rectangle([chx + 4, y + h - 50, chx + 22, y + h - 42], fill="white")
-    d.rectangle([x, y + h - 18, x + w, y + h], fill=MAROON)
-    d.text((x + 8, y + h - 16), "BRUSSELS  ·  4 WALK OUT  ·  NO DEAL", font=f_msrc, fill="white")
 
-def scene_nz(x, y, w, h):
-    # Angka besar 65/130 + hemicycle parlemen (busur kursi)
-    d.rectangle([x, y, x + w, y + h], fill=TAN)
-    big = F("LiberationSerif-Bold.ttf", 32)
-    d.text((x + (w - tw("65 / 130", big)) / 2, y + 4), "65 / 130", font=big, fill=NAVY_D)
-    d.text((x + (w - tw("SEATS  ·  ONE SHORT", f_msrc)) / 2, y + 40), "SEATS  ·  ONE SHORT", font=f_msrc, fill=MAROON)
-    cx, cy = x + w // 2, y + h + 2
-    n = 0
-    for rad, cnt in [(110, 44), (94, 43), (78, 43)]:
-        for i in range(cnt):
-            ang = math.pi + (i + 0.5) * math.pi / cnt
-            px = cx + rad * math.cos(ang)
-            py = cy + rad * math.sin(ang) * 0.85
-            col = "#2B6CB0" if n < 65 else "#9AA3AD"
-            if n == 65:
-                col = RED
-            d.ellipse([px - 5, py - 5, px + 5, py + 5], fill=col)
-            n += 1
-    d.rectangle([x, y + h - 18, x + w, y + h], fill=NAVY)
-    d.text((x + 8, y + h - 16), "WELLINGTON  ·  65 / 130  ·  ONE SEAT SHORT", font=f_msrc, fill="white")
+def mid_visual(d, x, y, w, h, visual):
+    kind = visual[0]
+    if kind == "num":
+        _, big, sub = visual
+        d.rectangle([x, y, x + w, y + h], fill=TAN)
+        d.rectangle([x, y, x + w, y + 3], fill=R_COL["WLD"])
+        f = font(F_SERIF_B, 26 if len(big) <= 6 else 20)
+        d.text((x + 8, y + 2), big, font=f, fill=INK)
+        d.text((x + 8, y + h - 11), sub, font=font(F_SANS_B, 8), fill=GREY)
+    elif visual[1] == "chart":
+        d.rectangle([x, y, x + w, y + h], fill=(232, 244, 238))
+        pts = [(x + 8 + i * 26, y + h - 10 - (i * 5 + (i % 3) * 4)) for i in range(9)]
+        d.line(pts, fill=(14, 124, 107), width=3, joint="curve")
+        d.text((x + w - 52, y + 4), "+2.2%", font=font(F_SANS_B, 13), fill=(14, 124, 107))
+    elif visual[1] == "podium":
+        d.rectangle([x, y, x + w, y + h], fill=(238, 232, 220))
+        d.rectangle([x + w // 2 - 30, y + h - 22, x + w // 2 + 30, y + h], fill=(90, 60, 40))
+        d.ellipse([x + w // 2 - 9, y + 4, x + w // 2 + 9, y + 22], fill=(30, 30, 34))
+        d.line([x + w // 2 + 12, y + 18, x + w // 2 + 26, y + 8], fill=(30, 30, 34), width=2)
+        d.ellipse([x + w // 2 + 24, y + 4, x + w // 2 + 30, y + 10], fill=(30, 30, 34))
 
-def scene_bf(x, y, w, h):
-    # Toko Black Friday: atap awning merah-putih, pintu, antrean, tanda SALE
-    d.rectangle([x, y, x + w, y + h], fill="#EFE6D2")
-    d.rectangle([x, y, x + w, y + 30], fill="#8A6D3B")
-    for i in range(12):
-        ax = x + i * (w // 12)
-        d.rectangle([ax, y + 30, ax + w // 24, y + 48], fill=RED if i % 2 == 0 else "white")
-    d.rectangle([x + w // 2 - 34, y + 48, x + w // 2 + 34, y + h - 20], fill=NAVY_D)
-    d.rectangle([x + w // 2 - 22, y + 58, x + w // 2 + 22, y + h - 20], fill="#D9C9A3")
-    d.ellipse([x + 24, y + 54, x + 78, y + 88], fill=RED)
-    d.text((x + 30, y + 62), "SALE", font=F("LiberationSerif-Bold.ttf", 16), fill="white")
-    for i in range(5):
-        px = x + 118 + i * 38
-        d.ellipse([px, y + h - 52, px + 12, y + h - 40], fill=INK)
-        d.rectangle([px + 1, y + h - 40, px + 11, y + h - 20], fill=INK)
-    d.rectangle([x, y + h - 18, x + w, y + h], fill=MAROON)
-    d.text((x + 8, y + h - 16), "NEW YORK  ·  GIFT CARDS UP TO $300", font=f_msrc, fill="white")
 
-# ================= 7. TIGA HERO =================
-HEROES = [
-    dict(code="EUR", num="01", beat="SUMMIT", status="CONFIRMED",
-         title="EU budget summit collapses as four walk out",
-         body="Leaders leave the seven-year budget talks in Brussels with no deal; the €45bn Ukraine loan is stuck.",
-         why="WHY IT MATTERS — Without a budget, Ukraine funding, European defence and farm subsidies all hang in the balance.",
-         src="PiQ Markets; Euronews", scene=scene_eu),
-    dict(code="OCE", num="02", beat="ELECTION", status="CONFIRMED",
-         title="Luxon coalition one seat short of a majority",
-         body="New Zealand's final count gives Luxon's coalition 65 of 130 seats; the Opportunity Party becomes kingmaker.",
-         why="WHY IT MATTERS — A minority government must be negotiated from scratch; the NZ dollar fell on the uncertainty.",
-         src="Reuters; Daily Maverick", scene=scene_nz),
-    dict(code="AME", num="03", beat="SHOPPING", status="ONGOING",
-         title="Black Friday opens: stores, gift cards, short session",
-         body="Walmart and Target open at 06:00; Apple gives gift cards up to $300; US markets close early at 13:00 ET.",
-         why="WHY IT MATTERS — The biggest US shopping day is a barometer of consumer strength under new tariffs.",
-         src="9to5Mac; TLDR Daily News", scene=scene_bf),
+# simplified world map (coarse equirectangular polygons, lon/lat)
+CONTINENTS = [
+    [(-168, 66), (-140, 70), (-120, 72), (-95, 80), (-75, 73), (-60, 60),
+     (-55, 47), (-70, 42), (-80, 32), (-90, 21), (-97, 16), (-105, 20),
+     (-115, 30), (-125, 40), (-150, 60)],
+    [(-80, 10), (-60, 5), (-50, 0), (-40, -5), (-35, -10), (-40, -20),
+     (-50, -30), (-60, -40), (-70, -50), (-75, -30), (-80, -15)],
+    [(-10, 36), (-5, 44), (0, 50), (5, 55), (10, 58), (20, 60), (30, 60),
+     (35, 55), (30, 45), (25, 40), (15, 38), (5, 38)],
+    [(-17, 15), (-10, 30), (0, 35), (10, 37), (20, 32), (30, 31), (35, 28),
+     (40, 15), (50, 10), (45, 0), (40, -10), (35, -20), (30, -30),
+     (20, -35), (15, -25), (10, -15), (5, 0), (-5, 5)],
+    [(35, 55), (50, 70), (70, 72), (100, 75), (130, 72), (160, 70),
+     (170, 60), (160, 55), (140, 40), (130, 35), (120, 25), (105, 10),
+     (100, 5), (90, 15), (80, 10), (70, 20), (60, 25), (50, 30), (40, 35)],
+    [(113, -22), (125, -15), (135, -12), (145, -15), (150, -25),
+     (145, -35), (135, -38), (125, -35)],
 ]
 
-HX = [8, 342, 676]
-HW = 328
-HY = 254
-for hi, hero in enumerate(HEROES):
-    x = HX[hi]
-    col = rcol(hero["code"])
-    hero["scene"](x, HY, HW, 150)
-    y = HY + 156
-    kx = x
-    kx += pill(kx, y, "%s %s / %s" % (hero["code"], hero["num"], hero["beat"]), col, "white", f_kick) + 5
-    pill(kx, y, hero["status"], STATUS_COL[hero["status"]], "white", f_kick)
-    y += 22
-    y = draw_lines(x, y, wrap(hero["title"], f_htitle, HW)[:2], f_htitle, INK, 27)
-    y += 2
-    y = draw_lines(x, y, wrap(hero["body"], f_hbody, HW)[:2], f_hbody, INK, 14)
-    y += 2
-    y = draw_lines(x, y, wrap(hero["why"], f_hwhy, HW)[:2], f_hwhy, MAROON, 13)
-    y += 2
-    d.text((x, y), hero["src"], font=f_hsrc, fill=GREY)
 
-# ================= 8. CERITA MENENGAH (04-11) =================
-def scene_chart(x, y, w, h):
-    d.rectangle([x, y, x + w, y + h], fill=TAN)
-    bars = [("+2.2%", 0.95, "#2F855A"), ("+0.7%", 0.55, "#2F855A"),
-            ("+0.4%", 0.40, "#2F855A"), ("-0.1%", 0.15, RED)]
-    bw = w // 5
-    for i, (lab, frac, col) in enumerate(bars):
-        bx = x + 10 + i * bw
-        bh = int((h - 16) * frac * 0.8)
-        d.rectangle([bx, y + h - 16 - bh, bx + bw - 12, y + h - 16], fill=col)
-    d.line([x + 6, y + h - 16, x + w - 6, y + h - 16], fill=INK, width=1)
-    for i, (lab, frac, col) in enumerate(bars):
-        bx = x + 10 + i * bw
-        d.text((bx, y + h - 13), lab, font=f_msrc, fill=INK)
+def draw_map(d, x, y, w, h):
+    d.rectangle([x, y, x + w, y + h], fill=(233, 240, 244))
+    def px(lon, lat):
+        return (x + (lon + 180) / 360.0 * w, y + (85 - lat) / 145.0 * h)
+    for poly in CONTINENTS:
+        d.polygon([px(lo, la) for lo, la in poly], fill=(226, 216, 190),
+                  outline=(150, 138, 110))
+    # NZ dot
+    nx, ny = px(167, -41)
+    d.ellipse([nx - 3, ny - 3, nx + 3, ny + 3], fill=(226, 216, 190),
+              outline=(150, 138, 110))
+    for num, lon, lat, _lbl in PINS:
+        cx, cy = px(lon, lat)
+        d.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=RED,
+                  outline=(255, 255, 255), width=1)
+        f = font(F_SANS_B, 8)
+        tw = f.getlength(str(num))
+        d.text((cx - tw / 2, cy - 4), str(num), font=f, fill=(255, 255, 255))
 
-def scene_waves(x, y, w, h):
-    d.rectangle([x, y, x + w, y + h], fill="#DCE9F2")
-    for yy in [y + 2, y + 13, y + 24]:
-        for i in range(6):
-            wx = x + 8 + i * 40
-            d.arc([wx, yy, wx + 34, yy + 12], 180, 360, fill="#2B6CB0", width=3)
 
-def mid_num(x, y, w, h, num, lab):
-    d.rectangle([x, y, x + w, y + h], fill=TAN)
-    nf = F("LiberationSerif-Bold.ttf", 24)
-    d.text((x + (w - tw(num, nf)) / 2, y + 2), num, font=nf, fill=NAVY_D)
-    d.text((x + (w - tw(lab, f_msrc)) / 2, y + h - 12), lab, font=f_msrc, fill=INK)
+# ---------------- layout ----------------
+def render():
+    img = Image.new("RGB", (W, H), PAPER)
+    d = ImageDraw.Draw(img)
+    M = 14
+    X0, X1 = M, W - M
 
-MIDS = [
-    dict(code="EAS", num="04", beat="MARKETS", status="CONFIRMED",
-         title="Asia rallies as KOSPI leads +2.2%",
-         body="KOSPI 4,812.65; Nikkei +0.7% to 57,919.",
-         src="AP; Al Jazeera", kind="scene", scene=scene_chart),
-    dict(code="LAT", num="05", beat="WEATHER", status="ONGOING",
-         title="Peru's abnormal waves close ~96 ports",
-         body="Waves 2–3× normal; sea anomaly +6.22°C.",
-         src="DHN Peru", kind="scene", scene=scene_waves),
-    dict(code="WLD", num="06", beat="ENERGY", status="CONFIRMED",
-         title="Brent $96.19, near a one-month high",
-         body="Brent at $96.19 at 01:40 GMT after a near-$2 rise.",
-         src="Reuters", kind="num", bignum="$96.19", lab="BRENT / BARREL"),
-    dict(code="WLD", num="07", beat="MARKETS", status="CONFIRMED",
-         title="Dollar heads for a third monthly gain",
-         body="Dollar index 103.8, up 1.8% on safe-haven demand.",
-         src="HK Business Wire", kind="num", bignum="103.8", lab="DOLLAR INDEX"),
-    dict(code="EAS", num="08", beat="ECONOMY", status="CONFIRMED",
-         title="Tokyo core inflation hits a 16-month high",
-         body="November data backs a Bank of Japan hike next month.",
-         src="Reuters", kind="text"),
-    dict(code="EAS", num="09", beat="ECONOMY", status="CONFIRMED",
-         title="Bank of Korea hikes rates, lifts growth outlook",
-         body="The hike comes as chip stocks rebound and KOSPI rallies.",
-         src="HK Business Wire", kind="text"),
-    dict(code="MDE", num="10", beat="POLITICS", status="REPORTED",
-         title="Iran accuses Zelenskyy of Kuwait 'false flag'",
-         body="Tehran blames Kyiv for the drone attack on Kuwait.",
-         src="Fox News", kind="text"),
-    dict(code="AME", num="11", beat="SPORT", status="ONGOING",
-         title="NFL Black Friday: Steelers host Broncos",
-         body="Mason Rudolph starts at quarterback for Pittsburgh.",
-         src="NFL", kind="text"),
-]
+    # masthead
+    d.text((X0, 8), "THE WORLD IN ONE DAY", font=font(F_SANS_B, 15), fill=RED)
+    r = "40 STORIES \u00b7 10 REGIONS \u00b7 FRIDAY 27 NOVEMBER 2026"
+    d.text((X1 - font(F_SANS_B, 11).getlength(r), 11), r, font=font(F_SANS_B, 11), fill=INK)
+    d.line([X0, 30, X1, 30], fill=INK, width=2)
 
-MX = [8, 262, 516, 770]
-MW = 246
-MY = [554, 664]
-for mi, mid in enumerate(MIDS):
-    row, col_i = divmod(mi, 4)
-    x, y0 = MX[col_i], MY[row]
-    col = rcol(mid["code"])
-    y = y0
-    kx = x
-    kx += pill(kx, y, "%s %s / %s" % (mid["code"], mid["num"], mid["beat"]), col, "white", f_mkick) + 4
-    pill(kx, y, mid["status"], STATUS_COL[mid["status"]], "white", f_mkick)
-    y += 22
-    if mid["kind"] == "scene":
-        mid["scene"](x, y, MW, 38)
-        y += 42
-    elif mid["kind"] == "num":
-        mid_num(x, y, MW, 38, mid["bignum"], mid["lab"])
-        y += 42
-    else:
-        y += 2
-    y = draw_lines(x, y, wrap(mid["title"], f_mtitle, MW)[:2], f_mtitle, INK, 13)
-    d.text((x, y), trunc(mid["body"], f_mbody, MW), font=f_mbody, fill=INK)
-    y += 11
-    d.text((x, y), mid["src"], font=f_msrc, fill=GREY)
-    if col_i < 3:
-        d.line([x + MW + 4, y0 + 2, x + MW + 4, y0 + 106], fill="#D8D2C4", width=1)
+    # giant date headline
+    d.text((X0, 34), "Friday 27 November 2026", font=font(F_SERIF_B, 62), fill=INK)
+    d.line([X0, 100, X1, 100], fill=INK, width=1)
 
-# ================= 9. DAFTAR "ALSO ON THE DAY" (12-37) =================
-d.line([8, 780, W - 8, 780], fill=INK, width=1)
-d.text((8, 784), "ALSO ON FRIDAY — 26 MORE STORIES, NUMBERED AND COLOUR-MATCHED BY REGION",
-       font=f_sect, fill=INK)
-LIST = [
-    ("EUR", "12", "Berlin", "Mélenchon speaks to a cold reception", "Le Monde"),
-    ("EUR", "13", "Nuremberg", "Christkindlesmarkt opens at 17:30", "Nuremberg.de"),
-    ("EUR", "14", "Yerevan", "Armenia replaces Russian border guards", "PiQ Markets"),
-    ("EUR", "15", "Warsaw", "Poland signs Palantir AI software deal", "PiQ Markets"),
-    ("EUR", "16", "London", "Schroders warns pension rules burden providers", "PiQ Markets"),
-    ("EUR", "17", "Madrid", "Spain heads for snap election on Sunday", "BBC"),
-    ("OCE", "18", "Brisbane", "Queensland ambulance chief resigns", "7NEWS"),
-    ("SEA", "19", "Singapore", "Singapore urges ASEAN to deepen integration", "ASEAN Coverage"),
-    ("SEA", "20", "Jakarta", "SE Asian bourses join the regional rally", "Al Jazeera"),
-    ("SAS", "21", "Guwahati", "India–NZ 2nd Test: NZ 77/1 at lunch", "PTI"),
-    ("SAS", "22", "Doha", "Pakistan Shaheens meet Bangladesh A in semi", "Raj Global"),
-    ("MDE", "23", "Lusail", "Qatar GP: FP1 16:30, FP2 20:00 local", "Visit Qatar"),
-    ("AME", "24", "New York", "US markets open for a short session", "MarketLedger"),
-    ("AFR", "25", "Accra", "Twifo Praso clash kills one; 100 police sent", "MyJoyOnline"),
-    ("AFR", "26", "Abuja", "Nigeria clears pension arrears since 2013", "Punch"),
-    ("AFR", "27", "Asaba", "PANDEF seeks probe into Delta killing", "Punch"),
-    ("AFR", "28", "Lagos", "Lagos road crash: 6 burned dead, 12 hurt", "Vanguard"),
-    ("AFR", "29", "Nairobi", "Two KWS officers guilty of abduction", "The Standard"),
-    ("AFR", "30", "Luanda", "Marconi residents protest water, power cuts", "Hold On Angola"),
-    ("AFR", "31", "Porto-Novo", "Benin CES seeks 2027 budget of 5.295bn FCFA", "La Nouvelle Tribune"),
-    ("AFR", "32", "Bujumbura", "Burundi moves prison chiefs after scandal", "SOS Médias"),
-    ("AFR", "33", "Praia", "Cabo Verde prosecutor case tests guarantees", "Notícias do Norte"),
-    ("AFR", "34", "N'Djamena", "Chad women trained to protect children's rights", "Alwihda"),
-    ("AFR", "35", "Abidjan", "Ivory Coast PM pushes cashew processing past 57%", "Linfodrome"),
-    ("AFR", "36", "Kinshasa", "DR Congo PM opens Makutano Mining 2026", "Radio Okapi"),
-    ("AFR", "37", "Maputo", "Mozambique–China debt deal saves $196.4m", "Club of Mozambique"),
-]
-LX = [8, 348, 688]
-LW = 328
-for li, (code, num, city, story, src) in enumerate(LIST):
-    col_i, row_i = divmod(li, 9)
-    x = LX[col_i]
-    y = 802 + row_i * 12
-    col = rcol(code)
-    d.text((x, y), num, font=f_list_b, fill=col)
-    tx = x + 18
-    head = city + " — "
-    d.text((tx, y), head, font=f_list_b, fill=INK)
-    tx += tw(head, f_list_b)
-    d.text((tx, y), trunc(story, f_list, x + LW - tx), font=f_list, fill=INK)
+    # deck
+    d.text((X0, 104),
+           "EU summit fails \u00b7 Black Friday $13bn \u00b7 Steelers crush Broncos 27\u20135 "
+           "\u2014 a day across the world.",
+           font=font(F_SERIF_I, 16), fill=INK)
 
-# ================= 10. BAWAH: PETA + DATE CHECK + HOW SURE =================
-LAND = [
-    (0, 27, 43),
-    (1, 2, 14), (1, 15, 19), (1, 21, 26), (1, 27, 43),
-    (2, 1, 14), (2, 15, 19), (2, 21, 26), (2, 27, 43),
-    (3, 2, 13), (3, 21, 26), (3, 27, 42),
-    (4, 3, 12), (4, 21, 25), (4, 27, 41),
-    (5, 4, 11), (5, 21, 25), (5, 27, 40),
-    (6, 5, 10), (6, 20, 28), (6, 29, 38),
-    (7, 6, 9), (7, 20, 28), (7, 30, 37),
-    (8, 6, 8), (8, 20, 27), (8, 30, 36),
-    (9, 12, 17), (9, 20, 28), (9, 33, 35),
-    (10, 12, 17), (10, 20, 27),
-    (11, 12, 16), (11, 21, 26),
-    (12, 12, 16), (12, 22, 25), (12, 36, 40),
-    (13, 13, 15), (13, 22, 24), (13, 36, 40), (13, 42, 43),
-    (14, 13, 15), (14, 37, 39), (14, 42, 43),
-    (15, 13, 14), (15, 42, 43),
-    (16, 13, 14),
-]
-MAP_X0, MAP_Y0, DS = 108, 931, 3
-d.text((8, 916), "WHERE IT HAPPENED — the 11 pictured stories", font=f_sect, fill=INK)
-for (r, c1, c2) in LAND:
-    for c in range(c1, c2 + 1):
-        cx = MAP_X0 + c * DS + 1
-        cy = MAP_Y0 + r * DS + 1
-        d.ellipse([cx - 1, cy - 1, cx + 1, cy + 1], fill="#B9B2A0")
-PINS = [
-    ("01", "EUR", 22, 3), ("02", "OCE", 43, 15), ("03", "AME", 13, 5),
-    ("04", "EAS", 37, 5), ("05", "LAT", 13, 12), ("08", "EAS", 39, 5),
-    ("09", "EAS", 38, 6), ("10", "MDE", 28, 5), ("11", "AME", 11, 6),
-]
-f_pin = F("LiberationSerif-Bold.ttf", 7)
-for num, code, c, r in PINS:
-    cx = MAP_X0 + c * DS + 1
-    cy = MAP_Y0 + r * DS + 1
-    d.ellipse([cx - 5, cy - 5, cx + 5, cy + 5], fill=rcol(code), outline="white", width=1)
-    d.text((cx - tw(num, f_pin) / 2, cy - 4), num, font=f_pin, fill="white")
-d.text((8, 985), "01 Brussels · 02 Wellington · 03 New York · 04 Seoul · 05 Callao", font=f_mapleg, fill=INK)
-d.text((8, 994), "06–07 Global · 08 Tokyo · 09 Seoul · 10 Tehran · 11 Pittsburgh", font=f_mapleg, fill=INK)
+    # region pills row
+    y = 124
+    px = X0
+    for name, count, code in REGION_COUNTS:
+        txt = f"{name} {count}"
+        wdt = pill(d, px, y, txt, R_COL[code], fnt=font(F_SANS_B, 10), h=16)
+        px += wdt + 5
+    d.line([X0, 144, X1, 144], fill=LIGHT_LINE, width=1)
 
-# DATE CHECK (kotak garis merah)
-d.rectangle([348, 916, 688, 1010], outline=MAROON, width=2)
-d.text((358, 922), "DATE CHECK", font=f_sect, fill=MAROON)
-dc = ("Left out as other days' news: the Cairo fuel tanker fire (Wed 25 Nov) · "
-      "Russia's Kyiv missile strikes (26 Nov) · the Kuwait drone strike (Thu 26 Nov — "
-      "27 Nov was only Iran's denial) · UK migration figures (released 26 Nov) · "
-      "Ebola in DR Congo passes 12,000 cases (26 Nov) · COP31 Antalya collapse (26 Nov). "
-      "This page carries only Friday 27 November's own news.")
-draw_lines(358, 940, wrap(dc, f_small, 320), f_small, INK, 11)
+    # stats bar (6 giant numbers)
+    y0, y1 = 148, 196
+    d.rectangle([X0, y0, X1, y1], fill=INK)
+    cell = (X1 - X0) / 6
+    for i, (num, lab) in enumerate(STATS):
+        cx = X0 + cell * i
+        if i:
+            d.line([cx, y0 + 8, cx, y1 - 8], fill=(70, 70, 70), width=1)
+        f = font(F_SERIF_B, 30)
+        tw = f.getlength(num)
+        d.text((cx + (cell - tw) / 2, y0 + 4), num, font=f, fill=(255, 255, 255))
+        fl = font(F_SANS_B, 9)
+        tl = fl.getlength(lab)
+        d.text((cx + (cell - tl) / 2, y1 - 15), lab, font=fl, fill=(180, 180, 180))
 
-# HOW SURE + sumber
-d.text((700, 916), "HOW SURE", font=f_sect, fill=INK)
-hs = [
-    ("OFFICIAL", "#2F855A", "an authority's own word"),
-    ("CONFIRMED", "#2B6CB0", "two or more major outlets"),
-    ("REPORTED", "#DD6B20", "one outlet so far"),
-    ("CLAIM", "#C53030", "one side's account, unverified"),
-    ("ONGOING", "#718096", "still happening"),
-]
-hy = 928
-for name, col, desc in hs:
-    d.text((700, hy), name, font=f_small_b, fill=col)
-    d.text((700 + tw(name + "  ", f_small_b), hy), "— " + desc, font=f_small, fill=INK)
-    hy += 10
-hy += 4
-srcs = ("Sources: Reuters, AP, AFP, BBC, Al Jazeera, Euronews, PiQ Markets, DHN Peru — "
-        "every story first reported Fri 27 Nov 2026.")
-draw_lines(700, hy, wrap(srcs, f_small, 316), f_small, INK, 11)
+    # timeline strip
+    y0, y1 = 200, 224
+    d.rectangle([X0, y0, X1, y1], fill=NAVY)
+    d.text((X0 + 6, y0 + 6), "THE DAY IN UTC", font=font(F_SANS_B, 11), fill=GOLD)
+    d.text((X0 + 108, y0 + 6), TIMELINE, font=font(F_SANS, 11), fill=(255, 255, 255))
 
-# ================= FOOTER =================
-ft = "FRIDAY 27 NOVEMBER 2026  ·  37 STORIES  ·  DRAWN, NOT PHOTOGRAPHED"
-d.text((8, 1014), ft, font=f_foot, fill=INK)
-fr = "Sources are credited beside every story."
-d.text((W - 8 - tw(fr, f_foot), 1014), fr, font=f_foot, fill=GREY)
+    # ---- heroes ----
+    hy, hh = 228, 220
+    hw, gap = 324, 12
+    hero_draw = [hero_eu, hero_shop, hero_nfl]
+    for i, h in enumerate(HEROES):
+        num, reg, kicker, status, head, summ, why, src = h
+        x = X0 + i * (hw + gap)
+        hero_draw[i](d, x, hy, hw, 90)
+        yy = hy + 90 + 4
+        w1 = pill(d, x, yy, f"{R_NAME[reg][:3]} 0{num} / {kicker}", R_COL[reg],
+                  fnt=font(F_SANS_B, 9), h=14)
+        pill(d, x + w1 + 4, yy, status, STATUS_COL[status], fnt=font(F_SANS_B, 9), h=14)
+        yy += 18
+        yy = draw_wrapped(d, x, yy, head, font(F_SERIF_B, 19), hw, leading=21, max_lines=2)
+        yy += 2
+        yy = draw_wrapped(d, x, yy, summ, font(F_SERIF, 12), hw, leading=13, max_lines=2)
+        yy += 3
+        yy = draw_wrapped(d, x, yy, "WHY IT MATTERS \u2014 " + why,
+                          font(F_SERIF_I, 11), hw, fill=RED, leading=12, max_lines=2)
+        d.text((x, hy + hh - 11), src, font=font(F_SANS, 9), fill=GREY)
 
-# ================= SIMPAN (deterministik) =================
-out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry.png")
-img.save(out)
-with open(out, "rb") as fh:
-    data = fh.read()
-print("entry.png", img.size, os.path.getsize(out), "bytes, sha256",
-      hashlib.sha256(data).hexdigest())
+    # ---- mid stories: 4 x 2 ----
+    my = 456
+    mw, mh, mgap = 243, 100, 10
+    for i, m in enumerate(MIDS):
+        num, reg, kicker, status, head, summ, src, visual = m
+        col, row = i % 4, i // 4
+        x = X0 + col * (mw + mgap)
+        y = my + row * (mh + 4)
+        mid_visual(d, x, y, mw, 40, visual)
+        yy = y + 43
+        w1 = pill(d, x, yy, f"{R_NAME[reg][:3]} {num:02d} / {kicker}", R_COL[reg],
+                  fnt=font(F_SANS_B, 8), h=12)
+        pill(d, x + w1 + 3, yy, status, STATUS_COL[status], fnt=font(F_SANS_B, 8), h=12)
+        yy += 15
+        yy = draw_wrapped(d, x, yy, head, font(F_SERIF_B, 13), mw, leading=14, max_lines=2)
+        d.text((x, y + mh - 10), src, font=font(F_SANS, 8), fill=GREY)
+
+    # ---- ALSO ON ----
+    ay = 666
+    d.line([X0, ay, X1, ay], fill=INK, width=2)
+    d.text((X0, ay + 4),
+           "ALSO ON FRIDAY \u2014 29 MORE STORIES, NUMBERED AND COLOUR-MATCHED BY REGION",
+           font=font(F_SANS_B, 11), fill=INK)
+    ly = ay + 22
+    colw = (X1 - X0 - 2 * 12) / 3
+    f_city = font(F_SERIF_B, 9.5)
+    f_txt = font(F_SERIF, 9.5)
+    f_src = font(F_SANS, 8)
+    for i, (num, reg, city, text, src) in enumerate(ALSO):
+        col, row = i % 3, i // 3
+        x = X0 + col * (colw + 12)
+        y = ly + row * 14
+        d.text((x, y), f"{num:02d}", font=font(F_SANS_B, 10), fill=R_COL[reg])
+        fx = x + 24
+        # auto-fit: shrink the story text (then the source) so the line
+        # never runs into the next column or off the page
+        city_t = city + " \u2014 "
+        words = text.split()
+        while (words and f_city.getlength(city_t) + f_txt.getlength(" ".join(words))
+               + 4 + f_src.getlength(src) > colw - 26):
+            words = words[:-1]
+        txt = " ".join(words)
+        if len(words) < len(text.split()):
+            txt += "\u2026"
+        src_t = src
+        while (f_city.getlength(city_t) + f_txt.getlength(txt)
+               + 4 + f_src.getlength(src_t) > colw - 26 and " " in src_t):
+            src_t = src_t.rsplit(" ", 1)[0] + "\u2026"
+        d.text((fx, y), city_t, font=f_city, fill=INK)
+        cw = f_city.getlength(city_t)
+        d.text((fx + cw, y), txt, font=f_txt, fill=INK)
+        tw = f_txt.getlength(txt)
+        d.text((fx + cw + tw + 4, y), src_t, font=f_src, fill=GREY)
+
+    # ---- bottom band: map | DATE CHECK | HOW SURE ----
+    by = 828
+    d.line([X0, by, X1, by], fill=INK, width=1)
+    # map
+    d.text((X0, by + 6), "WHERE IT HAPPENED \u2014 THE 11 PICTURED STORIES",
+           font=font(F_SANS_B, 10), fill=INK)
+    draw_map(d, X0, by + 22, 326, 118)
+    legs = ["01 Brussels \u00b7 02 New York \u00b7 03 Pittsburgh \u00b7 04 Wellington",
+            "05 Doha \u00b7 06 Seoul \u00b7 07 Berlin \u00b7 08 London \u00b7 09 Washington",
+            "10 Christchurch \u00b7 11 Callao"]
+    yy = by + 144
+    for ln in legs:
+        d.text((X0, yy), ln, font=font(F_SANS, 9), fill=GREY)
+        yy += 12
+    # DATE CHECK
+    bx = 352
+    d.rectangle([bx, by + 6, bx + 322, by + 174], outline=RED, width=2)
+    d.text((bx + 8, by + 10), "DATE CHECK", font=font(F_SANS_B, 12), fill=RED)
+    yy = by + 28
+    for ln in DATE_CHECK:
+        yy = draw_wrapped(d, bx + 8, yy, ln, font(F_SERIF, 9.5), 306, leading=11)
+        yy += 1
+    # HOW SURE
+    hx = 688
+    d.text((hx, by + 6), "HOW SURE", font=font(F_SANS_B, 11), fill=INK)
+    yy = by + 22
+    for label, (desc, col) in [
+            ("OFFICIAL", ("an authority\u2019s own word", (34, 120, 60))),
+            ("CONFIRMED", ("two or more major outlets", (31, 95, 168))),
+            ("REPORTED", ("one account, unverified", (198, 110, 20))),
+            ("CLAIM", ("one side\u2019s account, unverified", (176, 40, 40))),
+            ("ONGOING", ("still developing", (90, 90, 90)))]:
+        pill(d, hx, yy, label, col, fnt=font(F_SANS_B, 9), h=13)
+        d.text((hx + 82, yy + 1), desc, font=font(F_SANS, 10), fill=INK)
+        yy += 17
+    yy += 4
+    d.line([hx, yy, X1, yy], fill=LIGHT_LINE, width=1)
+    yy += 6
+    yy = draw_wrapped(d, hx, yy,
+                      "Sources: Reuters, AP, AFP, BBC, Al Jazeera, Euronews, PiQ Markets, "
+                      "DHN Peru \u2014 every story first reported Fri 27 Nov 2026.",
+                      font(F_SANS, 10), X1 - hx, leading=13)
+
+    # footer
+    d.line([X0, 1010, X1, 1010], fill=INK, width=1)
+    d.text((X0, 1013), "FRIDAY 27 NOVEMBER 2026 \u00b7 40 STORIES \u00b7 DRAWN, NOT PHOTOGRAPHED",
+           font=font(F_SANS_B, 9), fill=INK)
+    d.text((X1 - font(F_SANS, 9).getlength("Sources are credited beside every story."), 1013),
+           "Sources are credited beside every story.", font=font(F_SANS, 9), fill=GREY)
+    return img
+
+
+if __name__ == "__main__":
+    import sys
+    out = sys.argv[1] if len(sys.argv) > 1 else "entry.png"
+    im = render()
+    im.save(out, optimize=True)
+    data = open(out, "rb").read()
+    print(out, im.size, len(data), "bytes, sha256",
+          hashlib.sha256(data).hexdigest())

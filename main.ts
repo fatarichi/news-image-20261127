@@ -1,7 +1,7 @@
-// news-image-20261127: copies the pre-rendered front page to /output/entry.png.
-// The image itself (entry.png, in this repository) was rendered by render.py
-// with real serif fonts (Liberation Serif); this program only copies its exact
-// bytes, so both runs write identical output.
+// news-image-20261127 (resubmit): copies the pre-rendered front page to
+// /output/entry.png. The image itself (entry.png, in this repository) was
+// rendered by render.py with real serif fonts (Liberation Serif); this
+// program only copies its exact bytes, so both runs write identical output.
 import { copyFileSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
