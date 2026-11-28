@@ -294,12 +294,18 @@ def hero_nfl(d, x, y, w, h):
     # football
     d.ellipse([x + w - 78, y + h - 40, x + w - 38, y + h - 16], fill=(122, 72, 32))
     d.line([x + w - 72, y + h - 28, x + w - 44, y + h - 28], fill=(255, 255, 255), width=2)
-    # scoreboard
-    d.rectangle([x + w - 118, y + 8, x + w - 8, y + 30], fill=(18, 21, 27))
-    d.text((x + w - 110, y + 11), "PIT 27 \u2013 DEN 5", font=font(F_SANS_B, 12),
-           fill=(255, 255, 255))
-    # yard numbers
-    d.text((x + 10, y + h - 28), "27\u20135", font=font(F_SERIF_B, 22), fill=(255, 255, 255))
+    # scoreboard — the one score, centred on the field as the focal point:
+    # white on black, enlarged, dead centre of the turf (clears the
+    # goalposts on the left and the ball on the lower right).
+    sf = font(F_SANS_B, 18)
+    st = "PIT 27 \u2013 DEN 5"
+    pw, ph = int(sf.getlength(st)) + 24, 32
+    px0, py0 = x + (w - pw) // 2, y + (h - ph) // 2
+    d.rectangle([px0, py0, px0 + pw, py0 + ph], fill=(18, 21, 27))
+    d.text((px0 + 12, py0 + 7), st, font=sf, fill=(255, 255, 255))
+    # (the plain white "27-5" yard numbers were removed: the yard line cut
+    # through them so they were unreadable, and the score already lives in
+    # the centred scoreboard above — one score only.)
 
 
 def mid_visual(d, x, y, w, h, visual):
@@ -313,11 +319,34 @@ def mid_visual(d, x, y, w, h, visual):
         d.text((x + 8, y + h - 11), sub, font=font(F_SANS_B, 8), fill=GREY)
     elif visual[1] == "chart":
         d.rectangle([x, y, x + w, y + h], fill=(232, 244, 238))
-        pts = [(x + 8 + i * 26, y + h - 10 - (i * 5 + (i % 3) * 4)) for i in range(9)]
+        # Same 3px dark top strip as the "num" cards (Luxon/Antonelli):
+        # one segment per card, with paper gaps at the column gutters,
+        # matching the divider between the two mid-grid rows.
+        d.rectangle([x, y, x + w, y + 3], fill=R_COL["WLD"])
+        # Chart is clamped to the inner box: 10px inset on every side, so
+        # the 3px stroke stays >=8px from the box edges. The "+2.2%"
+        # label owns the top-right corner, so the line stops 8px short
+        # of it and can never cross into the hero text above or the
+        # Melenchon card on the right.
+        f_lab = font(F_SANS_B, 13)
+        lab_w = f_lab.getlength("+2.2%")
+        ix0, iy0 = x + 10, y + 10
+        ix1, iy1 = x + w - 10, y + h - 10
+        lab_x = ix1 - lab_w
+        vals = [i * 5 + (i % 3) * 4 for i in range(9)]
+        vmax = max(vals)
+        x_end = lab_x - 8
+        pts = [(ix0 + i * (x_end - ix0) / 8.0,
+                iy1 - v * (iy1 - iy0) / vmax) for i, v in enumerate(vals)]
         d.line(pts, fill=(14, 124, 107), width=3, joint="curve")
-        d.text((x + w - 52, y + 4), "+2.2%", font=font(F_SANS_B, 13), fill=(14, 124, 107))
+        # Label sits in the top-right corner of the same inner box:
+        # right edge at ix1, top at iy0 (>=8px margins on all sides).
+        d.text((lab_x, iy0), "+2.2%", font=f_lab, fill=(14, 124, 107))
     elif visual[1] == "podium":
         d.rectangle([x, y, x + w, y + h], fill=(238, 232, 220))
+        # Same 3px dark top strip as the "num" cards: one segment per
+        # card, with paper gaps at the column gutters.
+        d.rectangle([x, y, x + w, y + 3], fill=R_COL["WLD"])
         d.rectangle([x + w // 2 - 30, y + h - 22, x + w // 2 + 30, y + h], fill=(90, 60, 40))
         d.ellipse([x + w // 2 - 9, y + 4, x + w // 2 + 9, y + 22], fill=(30, 30, 34))
         d.line([x + w // 2 + 12, y + 18, x + w // 2 + 26, y + 8], fill=(30, 30, 34), width=2)
@@ -440,6 +469,10 @@ def render():
 
     # ---- mid stories: 4 x 2 ----
     my = 456
+    # The rule above the mid-grid is drawn per card (a 3px strip at the
+    # top of each visual box), so it stays segmented with paper gaps at
+    # the column gutters — same style as the divider between the two
+    # mid-grid rows below. No full-width rule here.
     mw, mh, mgap = 243, 100, 10
     for i, m in enumerate(MIDS):
         num, reg, kicker, status, head, summ, src, visual = m
